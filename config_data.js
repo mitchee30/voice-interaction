@@ -41,7 +41,7 @@ module.exports = {
   openai: {
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-    chatModel: env.OPENAI_CHAT_MODEL || 'gpt-4.1-mini',
+    chatModel: env.OPENAI_CHAT_MODEL || 'gpt-6-luna',
     asrModel: env.OPENAI_ASR_MODEL || 'gpt-transcribe',
     ttsModel: env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
     ttsVoice: env.OPENAI_TTS_VOICE || 'marin',
@@ -51,7 +51,11 @@ module.exports = {
     ttsSampleRate: 24000,
     ttsInstructions:
       'You are friendly staff at a bubble tea shop. Speak warmly, clearly and a little briskly. Chinese text is Mandarin: use natural standard Mandarin pronunciation.',
-    reasoningEffort: env.OPENAI_REASONING_EFFORT || undefined,
+    // gpt-6-luna only does tool calls on Chat Completions with reasoning_effort
+    // 'none' (also the fastest). Set OPENAI_REASONING_EFFORT= (empty) to leave
+    // the field out for a model that doesn't take it.
+    reasoningEffort:
+      env.OPENAI_REASONING_EFFORT === undefined ? 'none' : env.OPENAI_REASONING_EFFORT || undefined,
     maxReplyTokens: 400,
     timeoutMs: 20000,
   },

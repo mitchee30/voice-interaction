@@ -54,7 +54,8 @@ test('OpenAI provider: speech → order tool → spoken reply, with the right re
   // chat requests: first with tools, second after the tool result
   assert.equal(api.calls.chat.length, 2);
   const first = api.calls.chat[0];
-  assert.equal(first.model, 'gpt-4.1-mini');
+  assert.equal(first.model, 'gpt-6-luna');
+  assert.equal(first.reasoning_effort, 'none');
   assert.equal(first.stream, true);
   assert.equal(first.tool_choice, 'auto');
   assert.equal(first.max_completion_tokens, 400);
