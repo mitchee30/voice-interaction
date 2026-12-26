@@ -2,8 +2,12 @@
 
 // OpenAI provider: speech-to-text, chat with tools (streamed), text-to-speech.
 // Uses plain fetch, so any OpenAI-compatible endpoint works for chat via baseURL.
+// Text-to-speech goes over the Realtime API (see openai_realtime.js) when the
+// TTS model is a gpt-realtime-* model, the default; any other model name uses
+// the older /v1/audio/speech endpoint.
 
 const config = require('../config_data');
+const { createRealtimeSpeaker, pcmToWav, SAMPLE_RATE } = require('./openai_realtime');
 
 const MIME = { mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', opus: 'audio/ogg', flac: 'audio/flac' };
 
@@ -59,12 +63,40 @@ async function* sseJson(body) {
   }
 }
 
+/** gpt-realtime-2.1-mini and friends only run on the Realtime API. */
+function isRealtimeModel(model) {
+  return /realtime/i.test(String(model || ''));
+}
+
 function createOpenAIProvider(options = {}) {
-  const cfg = { ...config.openai, apiKey: config.openai.apiKey || process.env.OPENAI_API_KEY, ...clean(options) };
+  const { fetch: fetchOption, log: logOption, WebSocket: wsOption, ...rest } = options;
+  const cfg = { ...config.openai, apiKey: config.openai.apiKey || process.env.OPENAI_API_KEY, ...clean(rest) };
   if (!cfg.apiKey) throw new Error('OpenAI provider needs OPENAI_API_KEY');
-  const fetchImpl = options.fetch || globalThis.fetch;
+  const fetchImpl = fetchOption || globalThis.fetch;
+  const log = typeof logOption === 'function' ? logOption : () => {};
   const base = cfg.baseURL.replace(/\/+$/, '');
   const auth = { Authorization: `Bearer ${cfg.apiKey}` };
+
+  const realtime = isRealtimeModel(cfg.ttsModel)
+    ? createRealtimeSpeaker({
+        baseURL: base,
+        apiKey: cfg.apiKey,
+        model: cfg.ttsModel,
+        voice: cfg.ttsVoice,
+        style: cfg.ttsInstructions,
+        reasoningEffort: cfg.ttsReasoningEffort,
+        maxSessions: cfg.ttsMaxSessions,
+        idleMs: cfg.ttsIdleMs,
+        timeoutMs: cfg.timeoutMs,
+        WebSocket: wsOption,
+        log,
+      })
+    : null;
+  // The Realtime API only sends raw PCM, so whole-file mode becomes WAV there.
+  const fileFormat = cfg.ttsFormat === 'pcm' ? 'wav' : cfg.ttsFormat;
+  if (realtime && cfg.ttsFormat !== 'pcm' && cfg.ttsFormat !== 'wav') {
+    log('TTS', 0, `${cfg.ttsModel} only makes raw audio, so OPENAI_TTS_FORMAT=${cfg.ttsFormat} is sent as wav`, 'warn');
+  }
 
   async function transcribe(wav, { prompt, signal } = {}) {
     const form = new FormData();
@@ -140,14 +172,22 @@ function createOpenAIProvider(options = {}) {
 
   /** Whole audio file for one sentence (mp3, wav, ...). */
   async function synthesize(input, { signal } = {}) {
-    const format = cfg.ttsFormat === 'pcm' ? 'wav' : cfg.ttsFormat;
-    const res = await speechRequest(input, format, signal);
+    if (realtime) {
+      const chunks = [];
+      for await (const chunk of realtime.stream(input, { signal })) chunks.push(chunk);
+      return { audio: pcmToWav(Buffer.concat(chunks), SAMPLE_RATE), mime: MIME.wav };
+    }
+    const res = await speechRequest(input, fileFormat, signal);
     if (!res.ok) throw await failure(res, 'speech');
-    return { audio: Buffer.from(await res.arrayBuffer()), mime: MIME[format] || 'application/octet-stream' };
+    return { audio: Buffer.from(await res.arrayBuffer()), mime: MIME[fileFormat] || 'application/octet-stream' };
   }
 
   /** Raw 24 kHz 16-bit mono PCM, yielded while OpenAI is still generating it. */
   async function* synthesizeStream(input, { signal } = {}) {
+    if (realtime) {
+      yield* realtime.stream(input, { signal });
+      return;
+    }
     const res = await speechRequest(input, 'pcm', signal);
     if (!res.ok) throw await failure(res, 'speech');
     for await (const chunk of res.body) yield Buffer.from(chunk);
@@ -156,13 +196,28 @@ function createOpenAIProvider(options = {}) {
   const streaming = cfg.ttsFormat === 'pcm';
   return {
     name: 'openai',
-    capabilities: { asr: true, tts: true, ttsStream: streaming, ttsSampleRate: cfg.ttsSampleRate || 24000 },
-    config: { chatModel: cfg.chatModel, asrModel: cfg.asrModel, ttsModel: cfg.ttsModel, ttsVoice: cfg.ttsVoice, ttsFormat: cfg.ttsFormat },
+    capabilities: { asr: true, tts: true, ttsStream: streaming, ttsSampleRate: realtime ? SAMPLE_RATE : cfg.ttsSampleRate || SAMPLE_RATE },
+    config: {
+      chatModel: cfg.chatModel,
+      asrModel: cfg.asrModel,
+      ttsModel: cfg.ttsModel,
+      ttsVoice: cfg.ttsVoice,
+      ttsFormat: realtime && !streaming ? 'wav' : cfg.ttsFormat,
+      ttsApi: realtime ? 'realtime' : 'speech',
+    },
     transcribe,
     chat,
     synthesize,
     synthesizeStream,
+    /** Opens a speech session before the first sentence so it starts sooner. */
+    warmup() {
+      if (realtime) realtime.warmup();
+    },
+    /** Closes open speech sessions (server shutdown, tests). */
+    close() {
+      if (realtime) realtime.close();
+    },
   };
 }
 
-module.exports = { createOpenAIProvider, sseJson };
+module.exports = { createOpenAIProvider, sseJson, isRealtimeModel };

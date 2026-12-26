@@ -22,9 +22,9 @@ function resolveProvider(p, log) {
   if (p && typeof p === 'object') return p;
   const want = p || config.provider;
   if (want === 'mock') return createMockProvider();
-  if (want === 'openai') return createOpenAIProvider();
+  if (want === 'openai') return createOpenAIProvider({ log });
   if (want === 'auto') {
-    if (config.openai.apiKey || process.env.OPENAI_API_KEY) return createOpenAIProvider();
+    if (config.openai.apiKey || process.env.OPENAI_API_KEY) return createOpenAIProvider({ log });
     log('CTRL', 0, 'OPENAI_API_KEY is not set: using the demo provider (typing only, no real AI)', 'warn');
     return createMockProvider();
   }
@@ -134,6 +134,8 @@ function createVoiceServer(options = {}) {
   if (typeof options.getMenu !== 'function') throw new Error('createVoiceServer: getMenu() is required');
   const log = makeLogger(options.logLevel || config.logLevel, options.log);
   const provider = resolveProvider(options.provider, log);
+  // A provider object passed in by the caller is theirs to close.
+  const ownsProvider = !(options.provider && typeof options.provider === 'object');
   const pick = (key) => (options[key] === undefined ? config[key] : options[key]);
   const trustProxy = pick('trustProxy');
   const sessions = sessionStore(pick('sessionResumeMs'), config.maxStoredSessions);
@@ -216,6 +218,7 @@ function createVoiceServer(options = {}) {
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();
       wss.close();
+      if (ownsProvider && typeof provider.close === 'function') provider.close();
     },
   };
   return api;

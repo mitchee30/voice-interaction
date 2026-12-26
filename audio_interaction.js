@@ -186,6 +186,8 @@ class VoiceAssistantController {
     switch (msg.type) {
       case 'hello': {
         if (msg.lang === 'en' || msg.lang === 'zh') this.lang = msg.lang;
+        // Open a speech connection now, so the first reply doesn't wait for it.
+        if (typeof this.provider.warmup === 'function' && this.provider.capabilities.tts) this.provider.warmup();
         const resumed = this._resumeSession(msg.sessionId);
         if (Array.isArray(msg.cart)) await this._syncCart(msg.cart, 0);
         return this.send({

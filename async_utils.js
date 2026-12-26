@@ -104,4 +104,4 @@ class BufferedStream {
   }
 }
 
-module.exports = { sleep, Limiter, BufferedStream };
+module.exports = { sleep, abortError, Limiter, BufferedStream };

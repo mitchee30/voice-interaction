@@ -43,14 +43,27 @@ module.exports = {
     baseURL: env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
     chatModel: env.OPENAI_CHAT_MODEL || 'gpt-6-luna',
     asrModel: env.OPENAI_ASR_MODEL || 'gpt-transcribe',
-    ttsModel: env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
-    ttsVoice: env.OPENAI_TTS_VOICE || 'marin',
+    // gpt-realtime-* models speak over the Realtime API (a WebSocket per
+    // session). gpt-4o-mini-tts / tts-1 use /v1/audio/speech, but OpenAI shuts
+    // those down on 2027-01-06.
+    ttsModel: env.OPENAI_TTS_MODEL || 'gpt-realtime-2.1-mini',
+    ttsVoice: env.OPENAI_TTS_VOICE || 'marin', // marin / cedar sound best; fable, nova and onyx don't exist on Realtime
     // pcm = raw 24 kHz 16-bit audio streamed while it is generated (fastest).
-    // mp3 / wav / aac / opus = whole file per sentence.
+    // wav = whole file per sentence. mp3 / aac / opus only work with a
+    // /v1/audio/speech model; with a Realtime model they are sent as wav.
     ttsFormat: env.OPENAI_TTS_FORMAT || 'pcm',
     ttsSampleRate: 24000,
+    // How to sound. For Realtime models this comes after built-in rules that
+    // tell the model to read each sentence word for word.
     ttsInstructions:
       'You are friendly staff at a bubble tea shop. Speak warmly, clearly and a little briskly. Chinese text is Mandarin: use natural standard Mandarin pronunciation.',
+    // Realtime models think before speaking unless told not to; reading a
+    // sentence needs no thinking, so 'minimal' gets the first sound out sooner.
+    // Set OPENAI_TTS_REASONING_EFFORT= (empty) for a model without reasoning.
+    ttsReasoningEffort:
+      env.OPENAI_TTS_REASONING_EFFORT === undefined ? 'minimal' : env.OPENAI_TTS_REASONING_EFFORT || undefined,
+    ttsMaxSessions: 6, // open Realtime speech sessions, shared by all customers
+    ttsIdleMs: 60000, // close a speech session after this long unused
     // gpt-6-luna only does tool calls on Chat Completions with reasoning_effort
     // 'none' (also the fastest). Set OPENAI_REASONING_EFFORT= (empty) to leave
     // the field out for a model that doesn't take it.
